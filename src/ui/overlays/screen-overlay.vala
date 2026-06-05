@@ -11,6 +11,8 @@ namespace Ft
     {
         private const uint CHALLENGE_DURATION = 60U;
         private const uint IDLE_RESET_SECONDS = 3U;
+        private const uint CHALLENGE_KEYCODE_MIN = 9U;
+        private const uint CHALLENGE_KEYCODE_MAX = 96U;
 
         [GtkChild]
         private unowned Gtk.Button lock_screen_button;
@@ -26,7 +28,9 @@ namespace Ft
         private bool                    challenge_active = false;
         private uint                    challenge_remaining = 0;
         private uint                    challenge_idle = 0;
+        private uint                    challenge_keycode = 0;
         private uint                    challenge_keyval = 0;
+        private uint                    challenge_held_keycode = 0;
         private uint                    challenge_source_id = 0;
 
         construct
@@ -41,6 +45,7 @@ namespace Ft
             this.challenge_key_controller = new Gtk.EventControllerKey ();
             this.challenge_key_controller.set_propagation_phase (Gtk.PropagationPhase.CAPTURE);
             this.challenge_key_controller.key_pressed.connect (this.on_challenge_key_pressed);
+            this.challenge_key_controller.key_released.connect (this.on_challenge_key_released);
             ((Gtk.Widget) this).add_controller (this.challenge_key_controller);
         }
 
@@ -81,6 +86,7 @@ namespace Ft
             this.challenge_active = true;
             this.challenge_remaining = CHALLENGE_DURATION;
             this.challenge_idle = 0;
+            this.challenge_held_keycode = 0;
 
             this.show_contents = true;
             this.stack.visible_child_name = "challenge";
@@ -110,6 +116,12 @@ namespace Ft
 
         private bool on_challenge_tick ()
         {
+            if (!this.get_mapped ()) {
+                this.challenge_source_id = 0;
+                this.stop_challenge ();
+                return GLib.Source.REMOVE;
+            }
+
             this.challenge_idle++;
 
             if (this.challenge_idle >= IDLE_RESET_SECONDS) {
@@ -139,14 +151,21 @@ namespace Ft
                 return false;
             }
 
-            if (is_modifier_key (keyval)) {
+            if (is_modifier_key (keyval) || keyval == Gdk.Key.Escape) {
                 return true;
             }
+
+            // A held key emits repeated presses with no intervening release. Ignore
+            // those so the challenge cannot be satisfied by holding the key down.
+            if (keycode == this.challenge_held_keycode) {
+                return true;
+            }
+            this.challenge_held_keycode = keycode;
 
             this.challenge_idle = 0;
             this.challenge_key_label.remove_css_class ("wrong");
 
-            if (Gdk.keyval_to_lower (keyval) != this.challenge_keyval) {
+            if (!this.is_correct_key (keyval, keycode)) {
                 this.challenge_remaining = CHALLENGE_DURATION;
                 this.challenge_key_label.add_css_class ("wrong");
             }
@@ -155,12 +174,89 @@ namespace Ft
             return true;
         }
 
+        private void on_challenge_key_released (uint             keyval,
+                                                uint             keycode,
+                                                Gdk.ModifierType state)
+        {
+            if (keycode == this.challenge_held_keycode) {
+                this.challenge_held_keycode = 0;
+            }
+        }
+
+        private bool is_correct_key (uint keyval,
+                                     uint keycode)
+        {
+            if (this.challenge_keycode != 0) {
+                return keycode == this.challenge_keycode;
+            }
+
+            return Gdk.keyval_to_lower (keyval) == this.challenge_keyval;
+        }
+
         private void pick_challenge_key ()
         {
+            unowned var display = this.get_display ();
+
+            uint[]   candidate_keycodes = {};
+            string[] candidate_glyphs = {};
+
+            for (uint keycode = CHALLENGE_KEYCODE_MIN; keycode <= CHALLENGE_KEYCODE_MAX; keycode++)
+            {
+                Gdk.KeymapKey[] keys;
+                uint[]          keyvals;
+
+                if (!display.map_keycode (keycode, out keys, out keyvals)) {
+                    continue;
+                }
+
+                var glyph = base_glyph (keys, keyvals);
+                if (glyph == null) {
+                    continue;
+                }
+
+                candidate_keycodes += keycode;
+                candidate_glyphs += glyph;
+            }
+
+            if (candidate_keycodes.length > 0) {
+                var index = GLib.Random.int_range (0, candidate_keycodes.length);
+
+                this.challenge_keycode = candidate_keycodes[index];
+                this.challenge_keyval = 0;
+                this.challenge_key_label.label = candidate_glyphs[index];
+                return;
+            }
+
+            // Fallback if the keymap cannot be queried: match a Latin letter by keyval.
             var offset = GLib.Random.int_range (0, 26);
 
+            this.challenge_keycode = 0;
             this.challenge_keyval = (uint) Gdk.Key.a + (uint) offset;
             this.challenge_key_label.label = ((char) ('A' + offset)).to_string ();
+        }
+
+        private static string? base_glyph (Gdk.KeymapKey[] keys,
+                                           uint[]          keyvals)
+        {
+            uint keyval = 0;
+
+            for (int i = 0; i < keys.length; i++) {
+                if (keys[i].level == 0 && keys[i].group == 0) {
+                    keyval = keyvals[i];
+                    break;
+                }
+            }
+
+            if (keyval == 0) {
+                return null;
+            }
+
+            var character = (unichar) Gdk.keyval_to_unicode (keyval);
+            if (character == 0 || !character.isalpha ()) {
+                return null;
+            }
+
+            return character.toupper ().to_string ();
         }
 
         private void update_challenge_labels ()
