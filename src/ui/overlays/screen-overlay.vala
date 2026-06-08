@@ -10,7 +10,6 @@ namespace Ft
     public class ScreenOverlay : Ft.Lightbox
     {
         private const uint CHALLENGE_DURATION = 60U;
-        private const uint IDLE_RESET_SECONDS = 3U;
         private const uint CHALLENGE_KEYCODE_MIN = 9U;
         private const uint CHALLENGE_KEYCODE_MAX = 96U;
 
@@ -27,11 +26,12 @@ namespace Ft
         private Gtk.EventControllerKey? challenge_key_controller = null;
         private bool                    challenge_active = false;
         private uint                    challenge_remaining = 0;
-        private uint                    challenge_idle = 0;
+        private bool                    challenge_holding = false;
         private uint                    challenge_keycode = 0;
         private uint                    challenge_keyval = 0;
         private uint                    challenge_held_keycode = 0;
         private uint                    challenge_source_id = 0;
+        private bool                    system_shortcuts_inhibited = false;
 
         construct
         {
@@ -85,7 +85,7 @@ namespace Ft
         {
             this.challenge_active = true;
             this.challenge_remaining = CHALLENGE_DURATION;
-            this.challenge_idle = 0;
+            this.challenge_holding = false;
             this.challenge_held_keycode = 0;
 
             this.show_contents = true;
@@ -122,11 +122,7 @@ namespace Ft
                 return GLib.Source.REMOVE;
             }
 
-            this.challenge_idle++;
-
-            if (this.challenge_idle >= IDLE_RESET_SECONDS) {
-                this.challenge_remaining = CHALLENGE_DURATION;
-                this.update_challenge_labels ();
+            if (!this.challenge_holding) {
                 return GLib.Source.CONTINUE;
             }
 
@@ -155,22 +151,24 @@ namespace Ft
                 return true;
             }
 
-            // A held key emits repeated presses with no intervening release. Ignore
-            // those so the challenge cannot be satisfied by holding the key down.
+            // A held key emits repeated presses with the same keycode and no
+            // intervening release. Treat those as the key still being held.
             if (keycode == this.challenge_held_keycode) {
                 return true;
             }
             this.challenge_held_keycode = keycode;
 
-            this.challenge_idle = 0;
             this.challenge_key_label.remove_css_class ("wrong");
 
-            if (!this.is_correct_key (keyval, keycode)) {
+            if (this.is_correct_key (keyval, keycode)) {
+                this.challenge_holding = true;
+            } else {
+                this.challenge_holding = false;
                 this.challenge_remaining = CHALLENGE_DURATION;
                 this.challenge_key_label.add_css_class ("wrong");
+                this.update_challenge_labels ();
             }
 
-            this.update_challenge_labels ();
             return true;
         }
 
@@ -178,8 +176,16 @@ namespace Ft
                                                 uint             keycode,
                                                 Gdk.ModifierType state)
         {
-            if (keycode == this.challenge_held_keycode) {
-                this.challenge_held_keycode = 0;
+            if (keycode != this.challenge_held_keycode) {
+                return;
+            }
+
+            this.challenge_held_keycode = 0;
+
+            if (this.challenge_holding) {
+                this.challenge_holding = false;
+                this.challenge_remaining = CHALLENGE_DURATION;
+                this.update_challenge_labels ();
             }
         }
 
@@ -290,6 +296,55 @@ namespace Ft
                 default:
                     return false;
             }
+        }
+
+        // The Super key, Alt+Tab and similar are system shortcuts handled by the
+        // compositor before the window sees them, so a key controller cannot swallow
+        // them. Inhibiting routes them to this surface instead, keeping the overlay
+        // from being escaped without solving the dismiss challenge.
+        private void inhibit_system_shortcuts ()
+        {
+            if (this.system_shortcuts_inhibited) {
+                return;
+            }
+
+            var toplevel = this.get_surface () as Gdk.Toplevel;
+
+            if (toplevel != null)
+            {
+                toplevel.inhibit_system_shortcuts (null);
+
+                this.system_shortcuts_inhibited = true;
+            }
+        }
+
+        private void uninhibit_system_shortcuts ()
+        {
+            if (!this.system_shortcuts_inhibited) {
+                return;
+            }
+
+            var toplevel = this.get_surface () as Gdk.Toplevel;
+
+            if (toplevel != null) {
+                toplevel.restore_system_shortcuts ();
+            }
+
+            this.system_shortcuts_inhibited = false;
+        }
+
+        public override void map ()
+        {
+            base.map ();
+
+            this.inhibit_system_shortcuts ();
+        }
+
+        public override void unmap ()
+        {
+            this.uninhibit_system_shortcuts ();
+
+            base.unmap ();
         }
 
         public override void dispose ()
