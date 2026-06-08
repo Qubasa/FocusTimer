@@ -92,7 +92,7 @@
                 <property name="spacing">12</property>
                 <child>
                   <object class="GtkLabel">
-                    <property name="label" translatable="yes">Keep pressing this key to leave the break</property>
+                    <property name="label" translatable="yes">Hold this key to leave the break</property>
                     <property name="halign">center</property>
                     <style>
                       <class name="message"/>
@@ -117,7 +117,7 @@
                 </child>
                 <child>
                   <object class="GtkLabel" id="challenge_hint_label">
-                    <property name="label" translatable="yes">A wrong key or pausing resets the timer.</property>
+                    <property name="label" translatable="yes">Releasing the key or a wrong key resets the timer.</property>
                     <property name="halign">center</property>
                     <property name="margin-top">12</property>
                     <style>
