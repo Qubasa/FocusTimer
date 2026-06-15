@@ -51,6 +51,11 @@ namespace Ft
 
         protected override bool handle_escape ()
         {
+            if (this.challenge_active) {
+                this.cancel_challenge ();
+                return true;
+            }
+
             this.request_dismiss ();
             return true;
         }
@@ -65,6 +70,12 @@ namespace Ft
         private void on_close_button_clicked (Gtk.Button button)
         {
             this.request_dismiss ();
+        }
+
+        [GtkCallback]
+        private void on_challenge_cancel_button_clicked (Gtk.Button button)
+        {
+            this.cancel_challenge ();
         }
 
         private void request_dismiss ()
@@ -101,7 +112,28 @@ namespace Ft
         private void finish_challenge ()
         {
             this.stop_challenge ();
+            this.skip_break ();
             this.close ();
+        }
+
+        // Solving the challenge means leaving the break for good. Advancing to a
+        // pomodoro ends the break so the overlay's reopen watch won't lock the
+        // screen again moments later.
+        private void skip_break ()
+        {
+            Ft.Context.set_event_source ("screen-overlay.skip-break");
+            Ft.SessionManager.get_default ().advance_to_state (Ft.State.POMODORO);
+        }
+
+        private void cancel_challenge ()
+        {
+            this.stop_challenge ();
+
+            this.challenge_holding = false;
+            this.challenge_held_keycode = 0;
+            this.challenge_key_label.remove_css_class ("wrong");
+
+            this.stack.visible_child_name = "break";
         }
 
         private void stop_challenge ()
@@ -147,7 +179,12 @@ namespace Ft
                 return false;
             }
 
-            if (is_modifier_key (keyval) || keyval == Gdk.Key.Escape) {
+            if (keyval == Gdk.Key.Escape) {
+                this.cancel_challenge ();
+                return true;
+            }
+
+            if (is_modifier_key (keyval)) {
                 return true;
             }
 
